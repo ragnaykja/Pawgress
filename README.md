@@ -4,12 +4,13 @@ Pawgress ist ein lokales Trainingstagebuch für Android. Jedes Profil hat ein ei
 
 ## Ausprobieren
 
-1. Profil anlegen. Über **Übung auswählen** den Katalog durchsuchen oder eine eigene Übung mit Muskelgruppe und Erfassungsmethode erstellen.
-2. **Training starten** und den ersten Satz eintragen. Das Gewicht bezieht sich bei der Langhantel auf das Gesamtgewicht, bei Kurzhanteln auf eine Hantel. Bei Klimmzügen ohne Zusatzgewicht 0 kg eintragen.
-3. **Satz bestätigen** startet die gewählte Satzpause. Die nächste Eingabe enthält gegebenenfalls einen Vorschlag aus einem vergleichbaren Arbeitssatz. Erst die Bestätigung zählt.
-4. Über **Übung hinzufügen** das Training erweitern. Die Schaltflächen über der Eingabe wechseln zwischen Übungen. Einen bestätigten Satz antippen, um ihn zu korrigieren oder im laufenden Training zu löschen.
-5. Mit **Pausieren** die Trainingsdauer anhalten. Die Satzpause läuft weiter. Bei geöffneter Ansicht gibt es am Pausenende haptisches Feedback, sofern das Gerät es unterstützt. Im Hintergrund gibt es keine Benachrichtigung.
-6. **Training abschließen** zeigt die Zusammenfassung. **Training speichern** übernimmt bestätigte Sätze in die Historie.
+1. Profil anlegen. Auf **Heute** siehst du deine Woche und das letzte Training. **Training planen** öffnet die freie Auswahl. Alternativ einen Schnellstart antippen und die Übungsfolge anpassen.
+2. Übungen in der gewünschten Reihenfolge antippen. Die Pfeile verschieben sie, das Kreuz entfernt sie aus der Auswahl. Erst **Training starten** startet die Uhr.
+3. Den ersten Satz eintragen. Das Gewicht bezieht sich bei der Langhantel auf das Gesamtgewicht, bei Kurzhanteln auf eine Hantel. Bei Klimmzügen ohne Zusatzgewicht 0 kg eintragen.
+4. **Satz bestätigen** startet die gewählte Satzpause. Die nächste Eingabe enthält gegebenenfalls einen Vorschlag aus einem vergleichbaren Arbeitssatz. Erst die Bestätigung zählt.
+5. Über **Übung hinzufügen** das Training erweitern. In der Übungsfolge links oder über der Eingabe die nächste Übung wählen. Einen bestätigten Satz antippen, um ihn zu korrigieren oder im laufenden Training zu löschen.
+6. Mit **Pausieren** die Trainingsdauer anhalten. Die Satzpause läuft weiter. Bei geöffneter Ansicht gibt es am Pausenende haptisches Feedback, sofern das Gerät es unterstützt. Im Hintergrund gibt es keine Benachrichtigung.
+7. Über **Heute** kannst du das Training verlassen und jederzeit mit **Zum Training** zurückkehren. **Beenden** zeigt nach dem ersten bestätigten Satz die Zusammenfassung. **Training speichern** übernimmt bestätigte Sätze in die Historie.
 
 Die Übungsbibliothek wird auf diesem Gerät gemeinsam genutzt. Änderungen an eigenen Übungen gelten für neue Einträge. Frühere Trainings behalten ihre Bezeichnung und Erfassungsmethode.
 

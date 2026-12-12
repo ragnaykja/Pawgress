@@ -5,6 +5,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -16,61 +21,85 @@ import androidx.compose.ui.window.Dialog
 internal typealias Write = (suspend () -> Unit) -> Unit
 
 @Composable
-internal fun Start(dao: Training, owner: String, exercises: List<Exercise>, write: Write) {
-    var choice by rememberSaveable { mutableStateOf(catalog.first().id) }
-    val first = exercises.find { it.id == choice } ?: catalog.first()
-    Text(first.name, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-    Text(listOf(first.muscle, first.equipment, methodOf(first.method).title)
-        .filter { it.isNotBlank() }.joinToString("  ·  "), color = muted)
-    Library("Übung auswählen", exercises, dao, write) { choice = it.id }
-    Action("Training starten") { write { dao.start(owner, first) } }
-}
-
-@Composable
-internal fun Library(
-    title: String, exercises: List<Exercise>, dao: Training, write: Write, choose: (Exercise) -> Unit
-) {
-    var open by rememberSaveable { mutableStateOf(false) }
+internal fun Picker(exercises: List<Exercise>, dao: Training, write: Write, picks: List<String>,
+    planning: Boolean, live: List<Entry>, set: (List<String>) -> Unit, close: () -> Unit,
+    start: (List<Exercise>) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("Alle") }
     var editing by remember { mutableStateOf<Exercise?>(null) }
-    OutlinedButton({ open = true }, Modifier.fillMaxWidth()) { Text("$title · ${exercises.size}") }
-    if (!open) return
-    Dialog(onDismissRequest = { open = false }) {
-        Panel {
-            Label("ÜBUNGSBIBLIOTHEK")
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("Übung oder Gerät suchen") })
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                (listOf("Alle") + exercises.map { it.muscle }.distinct().sorted()).forEach { group ->
-                    FilterChip(filter == group, { filter = group }, { Text(group) })
-                }
-            }
-            val visible = exercises.filter {
-                (filter == "Alle" || it.muscle == filter) &&
-                    "${it.name} ${it.equipment} ${it.muscle}".contains(query.trim(), true)
-            }
-            LazyColumn(Modifier.weight(1f, fill = false)) {
-                if (visible.isEmpty()) item { Text("Keine Treffer. Suche oder Filter ändern.") }
-                items(visible, key = { it.id }) { exercise ->
-                    Row {
-                        Column(Modifier.weight(1f).clickable { choose(exercise); open = false }.padding(vertical = 12.dp)) {
-                            Text(exercise.name, fontWeight = FontWeight.Bold)
-                            Text(listOf(exercise.muscle, exercise.equipment, methodOf(exercise.method).title)
-                                .filter { it.isNotBlank() }.joinToString(" · "), fontSize = 13.sp, color = muted)
-                        }
-                        if (catalog.none { it.id == exercise.id }) {
-                            TextButton({ editing = exercise }) { Text("Ändern") }
+    val chosen = picks.mapNotNull { id -> exercises.find { it.id == id } }
+    val used = live.map { it.exerciseId }.toSet()
+    val adding = live.isNotEmpty()
+    val groups = (listOf("Alle") + exercises.map { it.muscle }.distinct().sorted())
+    val visible = exercises.filter {
+        (filter == "Alle" || it.muscle == filter) &&
+            "${it.name} ${it.equipment} ${it.muscle}".contains(query.trim(), true)
+    }.sortedBy { it.name }
+    fun swap(index: Int, step: Int) {
+        val next = picks.toMutableList()
+        next.add(index+step, next.removeAt(index))
+        set(next)
+    }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(close) { Icon(Icons.Default.KeyboardArrowLeft, "Zurück") }
+            Text(if (planning) "Training planen" else "Übungen", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            TextButton({ editing = Exercise(uuid(), "", "") }) { Text("+ Eigene") }
+        }
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+            leadingIcon = { Icon(Icons.Default.Search, null) }, shape = RoundedCornerShape(16.dp),
+            label = { Text("Übung oder Gerät suchen") })
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            groups.forEach { group -> FilterChip(filter == group, { filter = group }, { Text(group) }) }
+        }
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val dual = maxWidth >= 710.dp
+            val order: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Label("AUSWAHL  ·  ${chosen.size}")
+                    if (chosen.isEmpty()) Text("Tippe auf die Übungen, mit denen du trainieren möchtest.", color = muted)
+                    chosen.forEachIndexed { i, exercise ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Badge("${i+1}", lime)
+                            Text(exercise.name, Modifier.weight(1f).padding(horizontal = 8.dp))
+                            if (i > 0) IconButton({ swap(i,-1) }) { Icon(Icons.Default.KeyboardArrowUp,"Nach oben") }
+                            if (i < chosen.lastIndex) IconButton({ swap(i,1) }) { Icon(Icons.Default.KeyboardArrowDown,"Nach unten") }
+                            IconButton({ set(picks - exercise.id) }) { Icon(Icons.Default.Close,"Entfernen") }
                         }
                     }
-                    HorizontalDivider()
                 }
             }
-            Row {
-                TextButton({ editing = Exercise(uuid(), "", "") }) { Text("+ Eigene Übung") }
-                TextButton({ open = false }) { Text("Zurück") }
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                LazyColumn(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!dual && chosen.isNotEmpty()) item { Panel { order() } }
+                    if (visible.isEmpty()) item { Text("Keine Treffer. Suche oder Filter ändern.") }
+                    items(visible, key = { it.id }) { exercise ->
+                        val index = picks.indexOf(exercise.id)
+                        val included = exercise.id in used
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .background(if (index >= 0) lime.copy(alpha=.14f) else panel)
+                            .clickable(enabled = !included) {
+                                set(if (index < 0) picks + exercise.id else picks - exercise.id)
+                            }.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Badge(if (included) "✓" else if (index >= 0) "${index+1}" else "+", if (index >= 0) lime else violet)
+                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                Text(exercise.name, fontWeight = FontWeight.Bold)
+                                Text(if (included) "Bereits im Training" else listOf(exercise.muscle, exercise.equipment, methodOf(exercise.method).title)
+                                    .filter { it.isNotBlank() }.joinToString(" · "), fontSize = 13.sp, color = muted)
+                            }
+                            if (catalog.none { it.id == exercise.id }) {
+                                IconButton({ editing = exercise }) { Icon(Icons.Default.Edit, "Ändern") }
+                            }
+                        }
+                    }
+                }
+                if (dual) Column(Modifier.weight(.85f).verticalScroll(rememberScrollState())) { Panel { order() } }
             }
         }
+        Action(if (adding) "Zum Training hinzufügen (${chosen.size})" else "Training starten (${chosen.size})", chosen.isNotEmpty()) {
+            start(chosen)
+        }
+        Spacer(Modifier.height(4.dp))
     }
     editing?.let { original ->
         val fresh = original.name.isEmpty()
@@ -95,13 +124,13 @@ internal fun Library(
                         write {
                             if (fresh) dao.add(value) else dao.edit(value)
                             query = ""; filter = "Alle"; editing = null
-                            choose(value); open = false
+                            if (fresh) set(picks + value.id)
                         }
                     }
                     if (!fresh) TextButton({
                         if (archive) write {
                             dao.edit(original.copy(archived = true))
-                            editing = null; filter = "Alle"
+                            editing = null; filter = "Alle"; set(picks - original.id)
                         } else archive = true
                     }) { Text(if (archive) "Archivierung bestätigen" else "Archivieren") }
                     TextButton({ editing = null }) { Text("Abbrechen") }

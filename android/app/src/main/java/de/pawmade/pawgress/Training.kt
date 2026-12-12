@@ -110,14 +110,18 @@ abstract class Training {
     @Query("UPDATE Workout SET focus=:movement WHERE id=:id AND finished IS NULL")
     abstract suspend fun focus(id: String, movement: String)
 
+    suspend fun start(owner: String, first: Exercise) = begin(owner, listOf(first))
+
     @Transaction
-    open suspend fun start(owner: String, first: Exercise = catalog.first()) {
+    open suspend fun begin(owner: String, exercises: List<Exercise>) {
+        require(exercises.isNotEmpty())
         if (active(owner) != null) return
         val session = Session()
         val workout = Workout(athlete = owner, session = session.id)
         add(session)
         add(workout)
-        append(workout.id, first)
+        exercises.forEach { append(workout.id, it) }
+        focus(workout.id, movements(workout.id).first().id)
     }
 
     @Transaction

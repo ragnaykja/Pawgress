@@ -4,6 +4,10 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,7 +23,7 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun Live(
     dao: Training, owner: String, live: List<Entry>, history: List<Entry>,
-    exercises: List<Exercise>, write: Write
+    write: Write, addExercise: () -> Unit
 ) {
     val workout = live.first()
     val id = workout.workout
@@ -33,57 +37,90 @@ internal fun Live(
     var discard by remember(id) { mutableStateOf(false) }
     var finish by remember(id) { mutableStateOf(false) }
     var remove by remember(draft.movement) { mutableStateOf(false) }
-    Timers(workout, dao, write)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        groups.forEachIndexed { i, group ->
-            val first = group.first()
-            FilterChip(i == index, { write { dao.focus(id, first.lift.movement) } },
-                { Text("${i+1} · ${first.exercise} (${group.size-1})") })
-        }
-    }
-    Library("+ Übung hinzufügen", exercises, dao, write) { write { dao.append(id, it) } }
-    Text(current.exercise, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-    val last = history.firstOrNull {
-        it.exerciseId == current.exerciseId && it.lift.method == draft.method &&
-            it.lift.basis == draft.basis && !it.lift.warmup
-    }?.let { first ->
-        history.last { it.workout == first.workout && it.lift.movement == first.lift.movement && !it.lift.warmup }
-    }
-    if (last != null) Text("Zuletzt · ${date(last.finished!!)}\n${last.lift.summary()}", color = muted)
-    if (workout.pausedAt == null) {
-        key(draft.id) {
-            val suggestion = selected.lastOrNull { it.lift.done && !it.lift.warmup }?.lift ?: last?.lift
-            val initial = if (suggestion != null && draft.weight.isEmpty() && draft.reps.isEmpty() &&
-                draft.right.isEmpty() && draft.note.isEmpty() && !draft.warmup)
-                draft.copy(weight = suggestion.weight, reps = suggestion.reps, right = suggestion.right)
-            else draft
-            Fields(initial, { value ->
-                write { dao.draft(value.id, value.weight, value.reps, value.right, value.warmup, value.note) }
-            }) { value ->
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastTap > 500) {
-                    lastTap = now
-                    write { dao.confirm(owner, value) }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Timers(workout, dao, write, completed.isNotEmpty()) { finish = true }
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val dual = maxWidth >= 710.dp
+            val exerciseList: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Label("ABLAUF  ·  ${completed.size} SÄTZE")
+                    groups.forEachIndexed { i, group ->
+                        val first = group.first()
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+                            .background(if (i == index) lime.copy(alpha=.15f) else panel)
+                            .clickable { write { dao.focus(id, first.lift.movement) } }.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Badge("${i+1}", if (i == index) lime else muted)
+                            Text(first.exercise, Modifier.weight(1f).padding(horizontal = 10.dp), fontWeight = FontWeight.Bold)
+                            Text(if (group.size == 2) "1 Satz" else "${group.size-1} Sätze", color = muted, fontSize = 13.sp)
+                        }
+                    }
+                    OutlinedButton(addExercise, Modifier.fillMaxWidth()) { Text("+ Übung hinzufügen") }
+                    TextButton({ discard = true }) { Text("Training verwerfen", color = peach) }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (dual) Column(Modifier.weight(.75f).verticalScroll(rememberScrollState())) { exerciseList() }
+                Column(Modifier.weight(1.25f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (!dual) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        groups.forEachIndexed { i, group ->
+                            FilterChip(index == i, { write { dao.focus(id, group.first().lift.movement) } },
+                                { Text(group.first().exercise) })
+                        }
+                    }
+                    Panel {
+                        Label("ÜBUNG ${index+1} VON ${groups.size}")
+                        Text(current.exercise, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        val last = history.firstOrNull {
+                            it.exerciseId == current.exerciseId && it.lift.method == draft.method &&
+                                it.lift.basis == draft.basis && !it.lift.warmup
+                        }?.let { first ->
+                            history.last { it.workout == first.workout && it.lift.movement == first.lift.movement && !it.lift.warmup }
+                        }
+                        if (last != null) Text("Zuletzt · ${date(last.finished!!)}\n${last.lift.summary()}", color = muted)
+                        if (workout.pausedAt == null) {
+                            key(draft.id) {
+                                val suggestion = selected.lastOrNull { it.lift.done && !it.lift.warmup }?.lift ?: last?.lift
+                                val initial = if (suggestion != null && draft.weight.isEmpty() && draft.reps.isEmpty() &&
+                                    draft.right.isEmpty() && draft.note.isEmpty() && !draft.warmup)
+                                    draft.copy(weight = suggestion.weight, reps = suggestion.reps, right = suggestion.right)
+                                else draft
+                                Fields(initial, { value ->
+                                    write { dao.draft(value.id, value.weight, value.reps, value.right, value.warmup, value.note) }
+                                }) { value ->
+                                    val now = android.os.SystemClock.elapsedRealtime()
+                                    if (now - lastTap > 500) {
+                                        lastTap = now
+                                        write { dao.confirm(owner, value) }
+                                    }
+                                }
+                            }
+                        } else Text("Training pausiert", color = lime)
+                        selected.dropLast(1).forEach { entry ->
+                            key(entry.lift.id) {
+                                Result(entry.lift, { value -> write { dao.correct(owner, value) } },
+                                    { write { dao.remove(owner, entry.lift.id) } })
+                            }
+                        }
+                        if (groups.size > 1) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            if (index > 0) TextButton({ write { dao.move(id, draft.movement, -1) } }) { Text("← Vorziehen") }
+                            if (index < groups.lastIndex) TextButton({ write { dao.move(id, draft.movement, 1) } }) { Text("Nach hinten →") }
+                            TextButton({ remove = true }) { Text("Übung entfernen") }
+                        }
+                        if (index < groups.lastIndex) OutlinedButton({
+                            write { dao.focus(id, groups[index+1].first().lift.movement) }
+                        }, Modifier.fillMaxWidth()) { Text("Weiter zu ${groups[index+1].first().exercise} →") }
+                    }
+                    if (!dual) {
+                        OutlinedButton(addExercise, Modifier.fillMaxWidth()) { Text("+ Übung hinzufügen") }
+                        TextButton({ discard = true }) { Text("Training verwerfen", color = peach) }
+                    }
+                    Spacer(Modifier.height(6.dp))
                 }
             }
         }
-    } else Text("Training pausiert", color = lime)
-    selected.dropLast(1).forEach { entry ->
-        key(entry.lift.id) {
-            Result(entry.lift, { value -> write { dao.correct(owner, value) } },
-                { write { dao.remove(owner, entry.lift.id) } })
-        }
     }
-    if (groups.size > 1) Row(Modifier.horizontalScroll(rememberScrollState())) {
-        if (index > 0) TextButton({ write { dao.move(id, draft.movement, -1) } }) { Text("← Früher") }
-        if (index < groups.lastIndex) TextButton({ write { dao.move(id, draft.movement, 1) } }) { Text("Später →") }
-        TextButton({ remove = true }) { Text("Übung entfernen") }
-    }
-    HorizontalDivider()
-    if (completed.isNotEmpty()) {
-        OutlinedButton({ finish = true }, Modifier.fillMaxWidth()) { Text("Training abschließen") }
-    }
-    TextButton({ discard = true }) { Text("Training verwerfen") }
     if (finish || discard || remove) {
         fun close() { finish = false; discard = false; remove = false }
         AlertDialog(onDismissRequest = { close() },
@@ -114,7 +151,7 @@ internal fun Live(
 }
 
 @Composable
-private fun Timers(row: Entry, dao: Training, write: Write) {
+private fun Timers(row: Entry, dao: Training, write: Write, canFinish: Boolean, finish: () -> Unit) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val haptic = LocalHapticFeedback.current
     LaunchedEffect(row.restEnd) {
@@ -131,10 +168,11 @@ private fun Timers(row: Entry, dao: Training, write: Write) {
     val id = row.workout
     val left = remaining(row.restEnd, now)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(clock(row.duration(now)), Modifier.weight(1f), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Text(clock(row.duration(now)), Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.Bold)
         TextButton({ write { dao.pause(id, System.currentTimeMillis()) } }) {
             Text(if (row.pausedAt == null) "Pausieren" else "Fortsetzen")
         }
+        OutlinedButton(finish, enabled = canFinish) { Text("Beenden") }
     }
     if (left > 0) {
         LinearProgressIndicator(progress = { (left.toFloat() / row.restSeconds.coerceAtLeast(1)).coerceAtMost(1f) },
@@ -192,15 +230,18 @@ private fun Fields(initial: Lift, changed: (Lift) -> Unit, save: (Lift) -> Unit)
         Text("Satz ${initial.position}", Modifier.weight(1f))
         FilterChip(value.warmup, { set(value.copy(warmup = !value.warmup)) }, { Text("Aufwärmen") })
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val short = maxWidth < 360.dp
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (type.kg != null) OutlinedTextField(value.weight, { set(value.copy(weight = it.take(12))) },
-            Modifier.weight(1f), singleLine = true, label = { Text(type.kg) },
+            Modifier.weight(1f), singleLine = true, label = { Text(if (short && type == Method.SIDE) "kg" else type.kg) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
         OutlinedTextField(value.reps, { set(value.copy(reps = it.take(6))) }, Modifier.weight(1f),
-            singleLine = true, label = { Text(type.quantity) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            singleLine = true, label = { Text(if (short && type.kg != null && type.quantity == "Wiederholungen") "Wdh." else type.quantity) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
         if (type == Method.SIDE) OutlinedTextField(value.right, { set(value.copy(right = it.take(6))) },
             Modifier.weight(1f), singleLine = true, label = { Text("Rechts") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+    }
     }
     if (type == Method.EXTRA) Text("Ohne Zusatzgewicht 0 kg eingeben.", color = muted)
     var note by remember { mutableStateOf(value.note.isNotEmpty()) }
