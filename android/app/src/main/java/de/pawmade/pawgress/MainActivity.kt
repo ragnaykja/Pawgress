@@ -7,7 +7,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -15,7 +14,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.room.Room
@@ -25,13 +23,13 @@ import kotlinx.coroutines.launch
 import java.time.*
 import java.time.format.DateTimeFormatter
 
-private val lime = Color(0xFFCEFA77)
+internal val lime = Color(0xFFCEFA77)
 private val ink = Color(0xFF111613)
 private val panel = Color(0xFF202823)
-private val muted = Color(0xFFB4C1B9)
+internal val muted = Color(0xFFB4C1B9)
 
 class MainActivity : ComponentActivity() {
-    private val db by lazy { Room.databaseBuilder(applicationContext, Gym::class.java, "gym.db").build() }
+    internal val db by lazy { Room.databaseBuilder(applicationContext, Gym::class.java, "gym.db").addMigrations(upgradeGym).build() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,18 +55,18 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Panel(body: @Composable ColumnScope.() -> Unit) {
+internal fun Panel(body: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().background(panel, RoundedCornerShape(24.dp)).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp), content = body)
+        verticalArrangement = Arrangement.spacedBy(10.dp), content = body)
 }
 
 @Composable
-private fun Label(value: String) {
+internal fun Label(value: String) {
     Text(value, fontSize = 12.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold, color = lime)
 }
 
 @Composable
-private fun Action(title: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun Action(title: String, enabled: Boolean = true, onClick: () -> Unit) {
     Button(onClick, Modifier.fillMaxWidth().height(56.dp), enabled = enabled, shape = RoundedCornerShape(16.dp)) {
         Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
     }
@@ -76,7 +74,8 @@ private fun Action(title: String, enabled: Boolean = true, onClick: () -> Unit) 
 
 @Composable
 internal fun Dashboard(dao: Training, selected: String?, select: (String) -> Unit) {
-    val profiles by remember(dao) { dao.profiles() }.collectAsState(emptyList())
+    val loaded by remember(dao) { dao.profiles() }.collectAsState(null)
+    val profiles = loaded ?: return
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
     var creating by rememberSaveable { mutableStateOf(false) }
@@ -94,7 +93,7 @@ internal fun Dashboard(dao: Training, selected: String?, select: (String) -> Uni
             }
         }
     }
-    Column(Modifier.safeDrawingPadding().imePadding().widthIn(max = 1060.dp)
+    Column(Modifier.safeDrawingPadding().imePadding().fillMaxWidth().wrapContentWidth().widthIn(max = 1060.dp)
         .verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -128,22 +127,13 @@ internal fun Dashboard(dao: Training, selected: String?, select: (String) -> Uni
             rows?.let { data ->
                 val history = data.filter { it.finished != null }
                 val live = data.filter { it.finished == null }
+                val custom by remember(dao) { dao.exercises() }.collectAsState(emptyList())
+                val exercises = catalog + custom.filter { item -> catalog.none { it.id == item.id } }
                 val training: @Composable () -> Unit = {
                     Panel {
                         Label("TRAINING   /   ${current.name.uppercase()} · ${profiles.indexOf(current)+1}")
-                        Text("Bankdrücken", fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                        if (live.isEmpty()) {
-                            Text("Langhantel  ·  Gesamtgewicht in kg", color = muted)
-                            Action("Training starten") { write { dao.start(current.id) } }
-                        } else {
-                            val draft = live.last().lift
-                            key(draft.id) { Editor(draft, dao, current.id, write) }
-                            live.dropLast(1).forEach { Result(it.lift) }
-                            if (live.size > 1) {
-                                OutlinedButton({ write { dao.finish(current.id, live.first().workout, System.currentTimeMillis()) } },
-                                    Modifier.fillMaxWidth().height(52.dp)) { Text("Training abschließen") }
-                            }
-                        }
+                        if (live.isEmpty()) Start(dao, current.id, exercises, write)
+                        else Live(dao, current.id, live, history, exercises, write)
                     }
                 }
                 val log: @Composable () -> Unit = {
@@ -152,9 +142,15 @@ internal fun Dashboard(dao: Training, selected: String?, select: (String) -> Uni
                         if (history.isEmpty()) Text("Hier erscheinen deine abgeschlossenen Trainings.", color = muted)
                         history.groupBy { it.workout }.values.forEach { entries ->
                             val first = entries.first()
-                            val date = Instant.ofEpochMilli(first.finished!!).atZone(ZoneId.systemDefault())
-                            Text(date.format(DateTimeFormatter.ofPattern("dd.MM.yyyy · HH:mm")) + "  /  " + first.exercise, color = muted)
-                            entries.forEach { Result(it.lift) }
+                            Text(date(first.finished!!) + "  ·  " + clock(first.duration(0)), color = muted)
+                            entries.groupBy { it.lift.movement }.values.forEach { group ->
+                                Text(group.first().exercise, fontWeight = FontWeight.Bold)
+                                group.forEach { entry ->
+                                    key(entry.lift.id) {
+                                        Result(entry.lift, { value -> write { dao.correct(current.id, value) } })
+                                    }
+                                }
+                            }
                             HorizontalDivider()
                         }
                     }
@@ -170,34 +166,5 @@ internal fun Dashboard(dao: Training, selected: String?, select: (String) -> Uni
     }
 }
 
-@Composable
-private fun Result(lift: Lift) {
-    Row {
-        Text("Satz ${lift.position}", Modifier.weight(1f), color = muted)
-        Text("${lift.weight} kg  ×  ${lift.count}", fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-private fun Editor(initial: Lift, dao: Training, owner: String, write: (suspend () -> Unit) -> Unit) {
-    var input by remember { mutableStateOf(initial) }
-    var invalid by remember { mutableStateOf(false) }
-    fun change(value: Lift) {
-        input = value
-        invalid = false
-        write { dao.draft(value.id, value.weight, value.reps) }
-    }
-    Text("Satz ${input.position}  ·  Gesamtgewicht", color = muted)
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedTextField(input.weight, { change(input.copy(weight = it.take(12))) }, Modifier.weight(1f),
-            singleLine = true, label = { Text("Gewicht (kg)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-        OutlinedTextField(input.reps, { change(input.copy(reps = it.take(6))) }, Modifier.weight(1f),
-            singleLine = true, label = { Text("Wiederholungen") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-    }
-    if (invalid) Text("Positives Gewicht mit maximal 3 Nachkommastellen und ganze Wiederholungen ab 1 eingeben.", color = MaterialTheme.colorScheme.error)
-    Action("Satz bestätigen") {
-        val value = input
-        invalid = value.validated() == null
-        if (!invalid) write { dao.confirm(owner, value) }
-    }
-}
+internal fun date(time: Long): String = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
+    .format(DateTimeFormatter.ofPattern("dd.MM.yyyy · HH:mm"))

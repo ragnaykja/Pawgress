@@ -64,7 +64,3 @@ class GymTest {
         }
     }
 }
-
-inline fun Gym.useDb(block: (Gym) -> Unit) {
-    try { block(this) } finally { close() }
-}

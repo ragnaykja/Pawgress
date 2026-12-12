@@ -1,12 +1,17 @@
 # Pawgress
 
-Pawgress ist ein lokales Trainingstagebuch für Android. Im ersten Entwicklungsstand kannst du mehrere Profile anlegen, Bankdrücken protokollieren und abgeschlossene Einheiten je Profil ansehen.
+Pawgress ist ein lokales Trainingstagebuch für Android. Jedes Profil hat ein eigenes laufendes Training und eine eigene Historie. Die App funktioniert ohne Konto und Internet.
 
 ## Ausprobieren
 
-1. Profil anlegen und **Training starten** wählen.
-2. Gesamtgewicht in Kilogramm und Wiederholungen eingeben. **Satz bestätigen** speichert den Satz und öffnet die nächste Eingabe.
-3. Das Training später fortsetzen oder über **Training abschließen** in die Historie übernehmen. Ein offener Eingabeentwurf zählt nicht als absolvierter Satz.
+1. Profil anlegen. Über **Übung auswählen** den Katalog durchsuchen oder eine eigene Übung mit Muskelgruppe und Erfassungsmethode erstellen.
+2. **Training starten** und den ersten Satz eintragen. Das Gewicht bezieht sich bei der Langhantel auf das Gesamtgewicht, bei Kurzhanteln auf eine Hantel. Bei Klimmzügen ohne Zusatzgewicht 0 kg eintragen.
+3. **Satz bestätigen** startet die gewählte Satzpause. Die nächste Eingabe enthält gegebenenfalls einen Vorschlag aus einem vergleichbaren Arbeitssatz. Erst die Bestätigung zählt.
+4. Über **Übung hinzufügen** das Training erweitern. Die Schaltflächen über der Eingabe wechseln zwischen Übungen. Einen bestätigten Satz antippen, um ihn zu korrigieren oder im laufenden Training zu löschen.
+5. Mit **Pausieren** die Trainingsdauer anhalten. Die Satzpause läuft weiter. Bei geöffneter Ansicht gibt es am Pausenende haptisches Feedback, sofern das Gerät es unterstützt. Im Hintergrund gibt es keine Benachrichtigung.
+6. **Training abschließen** zeigt die Zusammenfassung. **Training speichern** übernimmt bestätigte Sätze in die Historie.
+
+Die Übungsbibliothek wird auf diesem Gerät gemeinsam genutzt. Änderungen an eigenen Übungen gelten für neue Einträge. Frühere Trainings behalten ihre Bezeichnung und Erfassungsmethode.
 
 Die Nummer neben dem Profilnamen unterscheidet gleichnamige Profile. Alle Personen am entsperrten Gerät können zwischen den Profilen wechseln.
 
