@@ -8,6 +8,8 @@ import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.*
@@ -23,10 +25,12 @@ internal typealias Write = (suspend () -> Unit) -> Unit
 @Composable
 internal fun Picker(exercises: List<Exercise>, dao: Training, write: Write, picks: List<String>,
     planning: Boolean, live: List<Entry>, set: (List<String>) -> Unit, close: () -> Unit,
-    start: (List<Exercise>) -> Unit) {
+    tools: @Composable (List<Exercise>) -> Unit, start: (List<Exercise>) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("Alle") }
     var editing by remember { mutableStateOf<Exercise?>(null) }
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)>0
+    val focusManager = LocalFocusManager.current
     val chosen = picks.mapNotNull { id -> exercises.find { it.id == id } }
     val used = live.map { it.exerciseId }.toSet()
     val adding = live.isNotEmpty()
@@ -49,7 +53,7 @@ internal fun Picker(exercises: List<Exercise>, dao: Training, write: Write, pick
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
             leadingIcon = { Icon(Icons.Default.Search, null) }, shape = RoundedCornerShape(16.dp),
             label = { Text("Übung oder Gerät suchen") })
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!keyboard) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             groups.forEach { group -> FilterChip(filter == group, { filter = group }, { Text(group) }) }
         }
         BoxWithConstraints(Modifier.weight(1f)) {
@@ -71,7 +75,7 @@ internal fun Picker(exercises: List<Exercise>, dao: Training, write: Write, pick
             }
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 LazyColumn(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!dual && chosen.isNotEmpty()) item { Panel { order() } }
+                    if (!dual && !keyboard && chosen.isNotEmpty()) item { Panel { order() } }
                     if (visible.isEmpty()) item { Text("Keine Treffer. Suche oder Filter ändern.") }
                     items(visible, key = { it.id }) { exercise ->
                         val index = picks.indexOf(exercise.id)
@@ -79,6 +83,7 @@ internal fun Picker(exercises: List<Exercise>, dao: Training, write: Write, pick
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                             .background(if (index >= 0) lime.copy(alpha=.14f) else panel)
                             .clickable(enabled = !included) {
+                                focusManager.clearFocus()
                                 set(if (index < 0) picks + exercise.id else picks - exercise.id)
                             }.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                             Badge(if (included) "✓" else if (index >= 0) "${index+1}" else "+", if (index >= 0) lime else violet)
@@ -96,6 +101,7 @@ internal fun Picker(exercises: List<Exercise>, dao: Training, write: Write, pick
                 if (dual) Column(Modifier.weight(.85f).verticalScroll(rememberScrollState())) { Panel { order() } }
             }
         }
+        tools(chosen)
         Action(if (adding) "Zum Training hinzufügen (${chosen.size})" else "Training starten (${chosen.size})", chosen.isNotEmpty()) {
             start(chosen)
         }

@@ -87,11 +87,11 @@ private fun Feature(live: List<Entry>, onClick: () -> Unit) {
         Dumbbell(Modifier.align(Alignment.CenterEnd).fillMaxWidth(if (compact) .40f else .46f).height(212.dp))
         Column(Modifier.fillMaxWidth(if (compact) .68f else .61f).padding(if (compact) 18.dp else 21.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(if (!active) "KRAFTTRAINING" else if (focus?.pausedAt != null) "PAUSIERT" else "TRAINING LÄUFT",
+            Text(if (!active) "KRAFT & AUSDAUER" else if (focus?.pausedAt != null) "PAUSIERT" else "TRAINING LÄUFT",
                 color = ink, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp)
             Text(focus?.exercise ?: "Freies Training", color = ink, fontSize = if (compact) 25.sp else 32.sp,
                 lineHeight = 35.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(if (active) "${live.count { it.lift.done }} Sätze erfasst" else "Wähle deine Übungen selbst.",
+            Text(if (active) "${live.count { it.lift.done }} Einträge erfasst" else "Wähle deine Übungen selbst.",
                 color = ink, fontSize = 14.sp, lineHeight = 18.sp)
             Button(onClick, Modifier.heightIn(min = 50.dp), contentPadding = PaddingValues(horizontal = 15.dp, vertical = 10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = ink, contentColor = Color.White)) {
@@ -104,7 +104,8 @@ private fun Feature(live: List<Entry>, onClick: () -> Unit) {
 
 @Composable
 internal fun Home(name: String, live: List<Entry>, history: List<Entry>, wide: Boolean,
-                  navigate: (Page) -> Unit, plan: (List<String>) -> Unit) {
+                  navigate: (Page) -> Unit, plans: List<Routine>, weights: List<WeighIn>,
+                  delete: (Routine) -> Unit, plan: (List<String>, Routine?) -> Unit) {
     val today = LocalDate.now()
     val monday = today.minusDays(today.dayOfWeek.value - 1L)
     val sessions = history.groupBy { it.workout }.values
@@ -140,8 +141,8 @@ internal fun Home(name: String, live: List<Entry>, history: List<Entry>, wide: B
                 }
                 HorizontalDivider(color = muted.copy(alpha = .18f))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    listOf("Trainings" to week.size, "Sätze" to week.sumOf { it.size },
-                        "Minuten" to week.sumOf { it.first().duration(0) } / 60).forEach { (label, n) ->
+                    listOf("Trainings" to week.size, "Sätze" to week.sumOf { group -> group.count { !it.lift.cardio } },
+                        "Minuten" to week.sumOf { it.totalSeconds() } / 60).forEach { (label, n) ->
                         Column {
                             Text(n.toString(), fontSize = 24.sp, fontWeight = FontWeight.Bold)
                             Text(label, color = muted, fontSize = 13.sp)
@@ -154,7 +155,39 @@ internal fun Home(name: String, live: List<Entry>, history: List<Entry>, wide: B
             Box(Modifier.weight(1.22f)) { feature() }
             Box(Modifier.weight(1f)) { stats() }
         } else { feature(); stats() }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            OutlinedButton({ navigate(Page.Progress) }) {
+                Text(weights.firstOrNull()?.let { kg(it.grams.toLong()) + " · Trends" } ?: "Gewicht & Trends")
+            }
+            if (live.isEmpty()) {
+                listOf("run" to "Joggen","rowing" to "Rudern","cycling" to "Radfahren").forEach { (id,title) ->
+                    OutlinedButton({ plan(listOf(id),null) }) { Text(title) }
+                }
+            }
+        }
         if (live.isEmpty()) {
+            if (plans.isNotEmpty()) {
+                Text("Meine Vorlagen",fontSize=20.sp,fontWeight=FontWeight.Bold)
+                plans.forEach { item ->
+                    key(item.id) {
+                        var confirm by remember { mutableStateOf(false) }
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(panel)
+                            .clickable { plan(item.exercises.split(","),item) }.padding(16.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(item.name, fontWeight=FontWeight.Bold)
+                                Text("${item.exercises.split(",").size} Übungen · ${item.pause} s Pause",color=muted)
+                                if (item.targets.isNotBlank()) Text(item.targets,color=muted)
+                            }
+                            IconButton({ confirm=true }) { Icon(Icons.Default.Delete,"Vorlage löschen",tint=muted) }
+                        }
+                        if (confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Vorlage löschen?")},
+                            text={Text("Gespeicherte Trainings bleiben erhalten.")},
+                            confirmButton={TextButton({delete(item);confirm=false}) {Text("Löschen")}},
+                            dismissButton={TextButton({confirm=false}) {Text("Zurück")}})
+                    }
+                }
+            }
             Text("Schnellstart", fontWeight = FontWeight.Bold, fontSize = 21.sp)
             val ideas = listOf(
                 Triple("Ganzkörper", listOf("squat","pushup","row","plank"), violet),
@@ -164,7 +197,7 @@ internal fun Home(name: String, live: List<Entry>, history: List<Entry>, wide: B
             @Composable fun Idea(i: Int) {
                 val (title, ids, accent) = ideas[i]
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(panel)
-                    .clickable { plan(ids) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    .clickable { plan(ids, null) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Badge("0${i+1}", accent)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(title, fontWeight = FontWeight.Bold)
@@ -184,9 +217,9 @@ internal fun Home(name: String, live: List<Entry>, history: List<Entry>, wide: B
         Panel {
             if (first == null) Text("Dein erstes abgeschlossenes Training erscheint hier.", color = muted)
             else {
-                Text(date(first.first().finished!!) + "  ·  ${first.size} Sätze", color = muted)
+                Text(date(first.first().finished!!) + "  ·  ${first.size} Einträge", color = muted)
                 Text(first.map { it.exercise }.distinct().joinToString("  ·  "), fontWeight = FontWeight.Bold)
-                if (live.isEmpty()) TextButton({ plan(first.map { it.exerciseId }.distinct()) }) {
+                if (live.isEmpty()) TextButton({ plan(first.map { it.exerciseId }.distinct(), null) }) {
                     Text("Übungen übernehmen")
                 }
             }
@@ -202,7 +235,13 @@ internal fun History(history: List<Entry>, owner: String, dao: Training, write: 
         items(history.groupBy { it.workout }.values.toList(), key = { it.first().workout }) { entries ->
             Panel {
                 val first = entries.first()
-                Label(date(first.finished!!) + "  ·  " + clock(first.duration(0)))
+                Label(date(first.finished!!) + "  ·  " + clock(entries.totalSeconds()))
+                var deleting by remember { mutableStateOf(false) }
+                TextButton({ deleting=true }) { Text("Training löschen", color=peach) }
+                if (deleting) AlertDialog(onDismissRequest={deleting=false},title={Text("Training löschen?")},
+                    text={Text("Alle Einträge dieser Einheit werden aus deinem Profil entfernt.")},
+                    confirmButton={TextButton({ write { dao.erase(owner,first.workout) }; deleting=false }) {Text("Löschen")}},
+                    dismissButton={TextButton({deleting=false}) {Text("Zurück")}})
                 entries.groupBy { it.lift.movement }.values.forEach { group ->
                     Text(group.first().exercise, fontWeight = FontWeight.Bold)
                     group.forEach { entry ->

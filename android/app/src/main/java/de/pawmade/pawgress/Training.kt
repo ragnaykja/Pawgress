@@ -1,14 +1,17 @@
 package de.pawmade.pawgress
 
 import androidx.room.*
+import kotlinx.serialization.Serializable
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
 fun uuid() = UUID.randomUUID().toString()
 
+@Serializable
 @Entity
 data class Athlete(@PrimaryKey val id: String = uuid(), val name: String)
 
+@Serializable
 @Entity
 data class Exercise(@PrimaryKey val id: String, val name: String,
     @ColumnInfo(defaultValue = "'Brust'") val muscle: String = "Brust",
@@ -17,9 +20,11 @@ data class Exercise(@PrimaryKey val id: String, val name: String,
     @ColumnInfo(defaultValue = "0") val archived: Boolean = false
 )
 
+@Serializable
 @Entity
 data class Session(@PrimaryKey val id: String = uuid(), val started: Long = System.currentTimeMillis())
 
+@Serializable
 @Entity(
     foreignKeys = [
         ForeignKey(Athlete::class, ["id"], ["athlete"]),
@@ -30,12 +35,14 @@ data class Session(@PrimaryKey val id: String = uuid(), val started: Long = Syst
 data class Workout(
     @PrimaryKey val id: String = uuid(), val athlete: String,
     val session: String, val finished: Long? = null,
+    @ColumnInfo(defaultValue = "''") val targets: String = "",
     val focus: String? = null, val pausedAt: Long? = null,
     @ColumnInfo(defaultValue = "0") val pausedMs: Long = 0,
     @ColumnInfo(defaultValue = "0") val restEnd: Long = 0,
     @ColumnInfo(defaultValue = "90") val restSeconds: Int = 90
 )
 
+@Serializable
 @Entity(
     foreignKeys = [
         ForeignKey(Workout::class, ["id"], ["workout"]),
@@ -48,6 +55,7 @@ data class Movement(@PrimaryKey val id: String = uuid(), val workout: String, va
     @ColumnInfo(defaultValue = "0") val rank: Int = 0
 )
 
+@Serializable
 @Entity(
     foreignKeys = [ForeignKey(Movement::class, ["id"], ["movement"])],
     indices = [Index(value = ["movement", "position"], unique = true)]
@@ -60,12 +68,32 @@ data class Lift(
     @ColumnInfo(defaultValue = "''") val right: String = "",
     @ColumnInfo(defaultValue = "0") val warmup: Boolean = false,
     @ColumnInfo(defaultValue = "0") val done: Boolean = false,
-    @ColumnInfo(defaultValue = "''") val note: String = ""
+    @ColumnInfo(defaultValue = "''") val note: String = "",
+    @ColumnInfo(defaultValue = "''") val distance: String = "",
+    @ColumnInfo(defaultValue = "''") val minutes: String = "",
+    @ColumnInfo(defaultValue = "''") val seconds: String = "",
+    @ColumnInfo(defaultValue = "''") val pulse: String = ""
 )
 
+@Serializable
+@Entity(foreignKeys = [ForeignKey(Athlete::class, ["id"], ["owner"])], indices = [Index("owner")])
+data class WeighIn(@PrimaryKey val id: String = uuid(), val owner: String, val timestamp: Long, val grams: Int)
+
+@Serializable
+@Entity(foreignKeys = [ForeignKey(Athlete::class, ["id"], ["owner"])], indices = [Index("owner")])
+data class Routine(@PrimaryKey val id: String = uuid(), val owner: String, val name: String,
+    val exercises: String, val targets: String = "", val pause: Int = 90)
+
+@Serializable
+@Entity(primaryKeys = ["owner","exercise"], foreignKeys = [ForeignKey(Athlete::class, ["id"], ["owner"])])
+data class Memo(val owner: String, val exercise: String, val text: String)
+
+data class Partner(val athlete: String, val workout: String, val session: String,
+    val restEnd: Long, val pausedAt: Long?, val title: String, val position: Int)
+
 data class Entry(
-    val workout: String, val finished: Long?, val exercise: String, val exerciseId: String,
-    val started: Long, val pausedAt: Long?, val pausedMs: Long, val restEnd: Long,
+    val session: String, val workout: String, val finished: Long?, val exercise: String, val exerciseId: String,
+    val started: Long, val targets: String, val pausedAt: Long?, val pausedMs: Long, val restEnd: Long,
     val restSeconds: Int, val focus: String?, @Embedded val lift: Lift
 ) {
     fun duration(now: Long) = ((finished ?: pausedAt ?: now) - started - pausedMs).coerceAtLeast(0) / 1000
@@ -73,6 +101,25 @@ data class Entry(
 
 @Dao
 abstract class Training {
+    @Query("SELECT * FROM WeighIn WHERE owner=:owner ORDER BY timestamp DESC, rowid DESC")
+    abstract fun weights(owner: String): Flow<List<WeighIn>>
+    @Upsert abstract suspend fun saveWeight(item: WeighIn)
+    @Delete abstract suspend fun deleteWeight(item: WeighIn)
+    @Query("SELECT * FROM Routine WHERE owner=:owner ORDER BY name")
+    abstract fun routines(owner: String): Flow<List<Routine>>
+    @Upsert abstract suspend fun saveRoutine(item: Routine)
+    @Delete abstract suspend fun deleteRoutine(item: Routine)
+    @Query("SELECT * FROM Memo WHERE owner=:owner AND exercise=:exercise")
+    abstract fun memo(owner: String, exercise: String): Flow<Memo?>
+    @Upsert abstract suspend fun saveMemo(item: Memo)
+    @Update abstract suspend fun rename(profile: Athlete)
+
+    @Query("""SELECT w.athlete,w.id AS workout,w.session,w.restEnd,w.pausedAt,m.title,l.position
+        FROM Workout w JOIN Movement m ON m.workout=w.id JOIN Lift l ON l.movement=m.id
+        WHERE w.finished IS NULL AND l.done=0 AND m.id=coalesce(w.focus,
+        (SELECT id FROM Movement WHERE workout=w.id ORDER BY rank LIMIT 1)) ORDER BY w.rowid""")
+    abstract fun roster(): Flow<List<Partner>>
+
     @Query("SELECT * FROM Athlete ORDER BY rowid")
     abstract fun profiles(): Flow<List<Athlete>>
 
@@ -88,8 +135,8 @@ abstract class Training {
 
     @Update abstract suspend fun edit(exercise: Exercise)
 
-    @Query("""SELECT w.id AS workout, w.finished, m.title AS exercise, m.exercise AS exerciseId,
-        s.started, w.pausedAt, w.pausedMs, w.restEnd, w.restSeconds, w.focus, l.*
+    @Query("""SELECT w.session, w.id AS workout, w.finished, m.title AS exercise, m.exercise AS exerciseId,
+        s.started, w.targets, w.pausedAt, w.pausedMs, w.restEnd, w.restSeconds, w.focus, l.*
         FROM Workout w JOIN Session s ON w.session=s.id JOIN Movement m ON m.workout=w.id
         JOIN Lift l ON l.movement=m.id
         WHERE w.athlete=:owner AND (w.finished IS NULL OR l.done=1)
@@ -116,12 +163,21 @@ abstract class Training {
     open suspend fun begin(owner: String, exercises: List<Exercise>) {
         require(exercises.isNotEmpty())
         if (active(owner) != null) return
+        beginGroup(listOf(owner), exercises, 90)
+    }
+
+    @Transaction
+    open suspend fun beginGroup(owners: List<String>, exercises: List<Exercise>, pause: Int, goals: String = "") {
+        require(owners.isNotEmpty() && owners.distinct().size == owners.size && exercises.isNotEmpty())
+        require(owners.none { active(it) != null } && pause in 0..3600)
         val session = Session()
-        val workout = Workout(athlete = owner, session = session.id)
         add(session)
-        add(workout)
-        exercises.forEach { append(workout.id, it) }
-        focus(workout.id, movements(workout.id).first().id)
+        owners.forEach { owner ->
+            val workout = Workout(athlete = owner, session = session.id, restSeconds = pause, targets = if (owner == owners.first()) goals else "")
+            add(workout)
+            exercises.forEach { append(workout.id, it) }
+            focus(workout.id, movements(workout.id).first().id)
+        }
     }
 
     @Transaction
@@ -148,6 +204,10 @@ abstract class Training {
         update(other.copy(rank = list[index].rank))
     }
 
+    @Query("""UPDATE Lift SET distance=:distance,minutes=:minutes,seconds=:seconds,pulse=:pulse,note=:note
+        WHERE id=:id AND done=0""")
+    abstract suspend fun cardioDraft(id: String, distance: String, minutes: String, seconds: String, pulse: String, note: String)
+
     @Query("""UPDATE Lift SET weight=:weight, reps=:reps, `right`=:side, warmup=:warm, note=:note
         WHERE id=:id AND done=0""")
     abstract suspend fun draft(id: String, weight: String, reps: String, side: String = "",
@@ -171,7 +231,22 @@ abstract class Training {
         update(lift)
         add(Lift(movement = lift.movement, position = lift.position + 1,
             method = lift.method, basis = lift.basis))
-        resetRest(lift.movement, System.currentTimeMillis())
+        if (!lift.cardio) resetRest(lift.movement, System.currentTimeMillis())
+    }
+
+    @Transaction
+    open suspend fun undo(owner: String, id: String, previousRest: Long) {
+        val old = owned(owner, id) ?: return
+        val workout = active(owner) ?: return
+        if (!old.done || movements(workout).none { it.id == old.movement }) return
+        val draft = lifts(old.movement).last()
+        if (draft.position != old.position + 1 || draft.done) return
+        if (draft.copy(id = "", movement = "", position = 1, method = "weight_reps", basis = "total") !=
+            Lift(id = "", movement = "", position = 1)) return
+        delete(draft)
+        update(old.copy(done = false, grams = null, count = null))
+        focus(workout, old.movement)
+        rest(workout, previousRest)
     }
 
     @Transaction
@@ -179,11 +254,27 @@ abstract class Training {
         val old = owned(owner, input.id) ?: return
         if (!old.done) return
         update(requireNotNull(old.copy(weight = input.weight, reps = input.reps, right = input.right,
-            note = input.note, warmup = input.warmup).validated()))
+            note = input.note, warmup = input.warmup, minutes = input.minutes, seconds = input.seconds,
+            distance = input.distance, pulse = input.pulse).validated()))
     }
 
     @Delete protected abstract suspend fun delete(lift: Lift)
     @Delete protected abstract suspend fun delete(movement: Movement)
+    @Query("DELETE FROM Workout WHERE id=:id AND athlete=:owner AND finished IS NOT NULL")
+    protected abstract suspend fun eraseFinished(owner: String, id: String)
+    @Query("SELECT * FROM Workout WHERE athlete=:owner AND id=:id AND finished IS NOT NULL")
+    protected abstract suspend fun completed(owner: String, id: String): Workout?
+    @Transaction
+    open suspend fun erase(owner: String, id: String) {
+        val workout = completed(owner, id) ?: return
+        movements(id).forEach { m ->
+            lifts(m.id).forEach { delete(it) }
+            delete(m)
+        }
+        eraseFinished(owner, id)
+        clean(workout.session)
+    }
+
     @Query("DELETE FROM Workout WHERE id=:id AND finished IS NULL")
     protected abstract suspend fun deleteWorkout(id: String)
     @Query("SELECT session FROM Workout WHERE id=:id")
@@ -235,9 +326,12 @@ abstract class Training {
     abstract suspend fun finish(owner: String, id: String, time: Long): Int
 }
 
-@Database(entities = [Athlete::class, Exercise::class, Session::class, Workout::class, Movement::class, Lift::class], version = 2)
+@Database(entities = [Athlete::class, Exercise::class, Session::class, Workout::class, Movement::class, Lift::class,
+    WeighIn::class, Routine::class, Memo::class], version = 4,
+    autoMigrations = [AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)])
 abstract class Gym : RoomDatabase() {
     abstract fun training(): Training
+    abstract fun archive(): Archive
 }
 
 val upgradeGym = object : androidx.room.migration.Migration(1, 2) {

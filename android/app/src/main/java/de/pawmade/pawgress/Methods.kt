@@ -1,6 +1,9 @@
 package de.pawmade.pawgress
 
 enum class Method(val key: String, val title: String, val kg: String?, val quantity: String = "Wiederholungen") {
+    RUN("run", "Laufen", null),
+    ROW("rowing", "Rudern", null),
+    BIKE("cycling", "Radfahren", null),
     BAR("weight_reps", "Gewicht × Wiederholungen", "Gewicht (kg)"),
     REPS("reps", "Nur Wiederholungen", null),
     EXTRA("extra", "Körpergewicht + Zusatz", "Zusatz (kg)"),
@@ -22,6 +25,9 @@ fun methodOf(key: String) = Method.entries.first { it.key == key }
 
 val catalog = listOf(
     Exercise("bench-press", "Bankdrücken", "Brust", equipment = "Langhantel"),
+    Exercise("run", "Joggen", "Ausdauer", "run"),
+    Exercise("rowing", "Rudern", "Ausdauer", "rowing", "Ergometer"),
+    Exercise("cycling", "Radfahren", "Ausdauer", "cycling"),
     Exercise("pushup", "Liegestütze", "Brust", "reps"),
     Exercise("chest", "Brustpresse", "Brust", equipment = "Maschine"),
     Exercise("fly", "Butterfly", "Brust", equipment = "Maschine"),
@@ -47,7 +53,27 @@ val catalog = listOf(
     Exercise("carry", "Farmer’s Walk", "Ganzkörper", "carry", "Kurzhanteln")
 )
 
+val Lift.cardio get() = method in setOf("run", "rowing", "cycling")
+val Lift.elapsedSeconds: Long get() = (minutes.toLongOrNull() ?: 0L) * 60 + (seconds.toLongOrNull() ?: 0L)
+
+fun Lift.pace(): String {
+    val meters = distance.toIntOrNull() ?: return "–"
+    if (meters <= 0 || elapsedSeconds <= 0) return "–"
+    val unit = if (method == "rowing") 500 else 1000
+    val speed = "%.1f km/h".format(java.util.Locale.GERMANY,meters * 3.6 / elapsedSeconds)
+    if (method == "cycling") return speed
+    return clock((elapsedSeconds * unit + meters / 2) / meters) +
+        (if (unit == 500) " / 500 m" else " / km") + " · " + speed
+}
+
 fun Lift.validated(): Lift? {
+    if (cardio) {
+        if (distance.toIntOrNull() !in 1..1000000 ||
+            (minutes.ifEmpty { "0" }.toIntOrNull() !in 0..1440) ||
+            (seconds.ifEmpty { "0" }.toIntOrNull() !in 0..59) ||
+            elapsedSeconds !in 1L..86400L || (pulse.isNotEmpty() && pulse.toIntOrNull() !in 1..300)) return null
+        return copy(grams = null, count = null, done = true, warmup = false)
+    }
     val type = methodOf(method)
     val g = if (type.kg == null) null else {
         val kg = weight.replace(',', '.')
@@ -72,6 +98,7 @@ fun Lift.volumeGrams(): Long? {
 }
 
 fun Lift.summary() = when (methodOf(method)) {
+    Method.RUN, Method.ROW, Method.BIKE -> "$distance m · ${clock(elapsedSeconds)}"
     Method.TIME -> "$reps s"
     Method.REPS -> "$reps Wdh."
     Method.CARRY -> "$weight kg · $reps m"

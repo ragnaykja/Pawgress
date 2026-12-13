@@ -17,6 +17,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -45,7 +47,7 @@ class MainActivity : ComponentActivity() {
             PawTheme {
                 var selected by remember { mutableStateOf(preferences.getString("profile", null)) }
                 Surface(Modifier.fillMaxSize(), color = ink) {
-                    Dashboard(db.training(), selected) {
+                    Dashboard(db.training(), selected, db.archive()) {
                         selected = it
                         preferences.edit { putString("profile", it) }
                     }
@@ -79,7 +81,7 @@ internal fun Action(title: String, enabled: Boolean = true, onClick: () -> Unit)
 }
 
 @Composable
-internal fun Dashboard(dao: Training, selected: String?, select: (String) -> Unit) {
+internal fun Dashboard(dao: Training, selected: String?, archive: Archive? = null, select: (String) -> Unit) {
     val loaded by remember(dao) { dao.profiles() }.collectAsState(null)
     val profiles = loaded ?: return
     val scope = rememberCoroutineScope()
@@ -101,16 +103,31 @@ internal fun Dashboard(dao: Training, selected: String?, select: (String) -> Uni
     }
     val library by remember(dao) { dao.exercises() }.collectAsState(null)
     val exercises = remember(library) { catalog + library.orEmpty().filter { item -> catalog.none { it.id == item.id } } }
-    var page by rememberSaveable(current?.id) { mutableStateOf(Page.Home) }
+    var page by rememberSaveable { mutableStateOf(Page.Home) }
     var picks by rememberSaveable(current?.id) { mutableStateOf(listOf<String>()) }
-    val entries by remember(dao, current?.id) { dao.entries(current?.id.orEmpty()) }.collectAsState(null)
+    val rosterState by remember(dao) { dao.roster() }.collectAsState(null)
+    val roster = rosterState.orEmpty()
+    val context = LocalContext.current
+    var reminders by remember { mutableStateOf(context.wantsReminders()) }
+    if (archive != null && rosterState != null) Reminders(roster,reminders)
+    var others by rememberSaveable(current?.id) { mutableStateOf(listOf<String>()) }
+    var pause by rememberSaveable(current?.id) { mutableIntStateOf(90) }
+    var goals by rememberSaveable(current?.id) { mutableStateOf("") }
+    var auto by rememberSaveable { mutableStateOf(false) }
+    var recent by remember { mutableStateOf<Recent?>(null) }
+    var lastTap by remember { mutableLongStateOf(-1000L) }
+    val entries by key(current?.id) { remember(dao) { dao.entries(current?.id.orEmpty()) }.collectAsState(null) }
+    val plans by key(current?.id) { remember(dao) { dao.routines(current?.id.orEmpty()) }.collectAsState(emptyList()) }
+    val weights by key(current?.id) { remember(dao) { dao.weights(current?.id.orEmpty()) }.collectAsState(emptyList()) }
     val rows = entries ?: return
     val live = rows.filter { it.finished == null }
+    val group = roster.filter { it.session == live.firstOrNull()?.session }
     val history = rows.filter { it.finished != null }
     val destination = if (page == Page.Plan && live.isNotEmpty()) Page.Live else page
     LaunchedEffect(live.firstOrNull()?.workout, page) {
         if (page == Page.Plan && live.isNotEmpty()) { picks = emptyList(); page = Page.Live }
         if (page == Page.Live && live.isEmpty()) page = Page.Home
+        if (live.isNotEmpty()) others = emptyList()
     }
     fun navigate(target: Page) {
         creating = false
@@ -120,9 +137,10 @@ internal fun Dashboard(dao: Training, selected: String?, select: (String) -> Uni
         if (creating) creating = false else navigate(Page.Home)
     }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        val typing = WindowInsets.ime.getBottom(LocalDensity.current)>0
         val wide = maxWidth >= 800.dp
         val showNav = current != null && !creating
-        val tabs = listOf(Page.Home, Page.Live, Page.Exercises, Page.History, Page.Profiles)
+        val tabs = listOf(Page.Home, Page.Live, Page.Exercises, Page.Progress, Page.History, Page.Profiles)
         val nav: @Composable () -> Unit = {
             tabs.forEach { tab ->
                 val active = tab == destination || (tab == Page.Live && destination == Page.Plan)
@@ -135,6 +153,7 @@ internal fun Dashboard(dao: Training, selected: String?, select: (String) -> Uni
                         Icon(when (tab) {
                             Page.Home -> Icons.Default.Home
                             Page.Live -> Icons.Default.PlayArrow
+                            Page.Progress -> Icons.Default.Star
                             Page.History -> Icons.Default.DateRange
                             Page.Profiles -> Icons.Default.Person
                             else -> Icons.Default.List
@@ -145,7 +164,7 @@ internal fun Dashboard(dao: Training, selected: String?, select: (String) -> Uni
             }
         }
         Row(Modifier.fillMaxSize()) {
-            if (wide && showNav) Column(Modifier.fillMaxHeight().background(panel).padding(8.dp),
+            if (wide && showNav) Column(Modifier.fillMaxHeight().background(panel).verticalScroll(rememberScrollState()).padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Image(painterResource(R.drawable.paw), null, Modifier.size(78.dp))
                 nav()
@@ -153,7 +172,7 @@ internal fun Dashboard(dao: Training, selected: String?, select: (String) -> Uni
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Column(Modifier.weight(1f).fillMaxWidth().wrapContentWidth().widthIn(max = 1250.dp)
                     .padding(horizontal = if (wide) 30.dp else 16.dp)) {
-                    Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!typing) Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (!wide || !showNav) Image(painterResource(R.drawable.paw), null, Modifier.size(46.dp))
                         Text("Pawgress", fontWeight = FontWeight.Black, fontSize = 23.sp, letterSpacing = (-1).sp,
                             modifier = Modifier.weight(1f).clickable { navigate(Page.Home) })
@@ -178,29 +197,76 @@ internal fun Dashboard(dao: Training, selected: String?, select: (String) -> Uni
                                     val p = Athlete(name = name.trim())
                                     write { dao.add(p); select(p.id); creating = false; name = ""; page = Page.Home }
                                 }
+                                if (current == null && archive != null) BackupControls(archive, true)
                                 if (current != null) TextButton({ creating = false }) { Text("Abbrechen") }
                             }
                         }
                     } else key(current.id, destination) {
                         val owner = current.id
-                        if (live.isNotEmpty() && destination !in listOf(Page.Live, Page.Home)) {
+                        if (!typing && live.isNotEmpty() && destination !in listOf(Page.Live, Page.Home)) {
                             Action("Zum laufenden Training") { navigate(Page.Live) }
                         }
                         when (destination) {
-                            Page.Home -> Home(current.name, live, history, this@BoxWithConstraints.maxWidth >= 920.dp, ::navigate) { ids ->
+                            Page.Home -> Home(current.name, live, history, this@BoxWithConstraints.maxWidth >= 920.dp,
+                                ::navigate, plans, weights, { routine -> write { dao.deleteRoutine(routine) } }) { ids, template ->
                                 picks = ids.filter { id -> exercises.any { it.id == id } }
+                                error = if (picks.size != ids.size) "Archivierte Übungen ausgelassen. Bitte Auswahl ergänzen." else null
+                                others = emptyList()
+                                pause = template?.pause ?: 90
+                                goals = template?.targets.orEmpty()
                                 navigate(Page.Plan)
                             }
                             Page.Plan, Page.Exercises -> Picker(exercises, dao, write, picks, destination == Page.Plan,
-                                live, { picks = it }, { navigate(Page.Home) }) { items ->
+                                live, { picks = it }, { navigate(if (live.isEmpty()) Page.Home else Page.Live) },
+                                tools = { chosen ->
+                                    if (live.isEmpty()) PlanTools(dao, owner, profiles, roster, chosen, others, { others=it },
+                                        pause, { pause=it }, goals, { goals=it }, write)
+                                }) { items ->
                                 write {
-                                    if (live.isEmpty()) dao.begin(owner, items)
+                                    if (live.isEmpty()) dao.beginGroup(listOf(owner) + others, items, pause, goals)
                                     else items.forEach { dao.append(live.first().workout, it) }
                                     page = if (live.isEmpty()) Page.Plan else Page.Live
                                     picks = emptyList()
+                                    pause = 90
+                                    goals = ""
                                 }
                             }
-                            Page.Live -> if (live.isNotEmpty()) Live(dao, owner, live, history, write) { navigate(Page.Exercises) }
+                            Page.Progress -> Progress(owner, history, weights, dao, write)
+                            Page.Live -> if (live.isNotEmpty()) {
+                                if (group.size > 1) Roster(profiles, group, owner, auto, { auto = !auto }) {
+                                    select(it)
+                                }
+                                val previous = recent
+                                if (previous != null && previous.session == live.first().session &&
+                                    group.any { it.athlete == previous.owner }) {
+                                    val person = profiles.firstOrNull { it.id == previous.owner }
+                                    TextButton({ write {
+                                        dao.undo(previous.owner, previous.liftId, previous.end)
+                                        recent = null
+                                        select(previous.owner)
+                                    } }) { Text("Rückgängig · ${person?.name}") }
+                                }
+                                Live(dao, owner, live, history, write, onSave = { value ->
+                                    val tap = android.os.SystemClock.elapsedRealtime()
+                                    if (tap - lastTap > 500) {
+                                        lastTap = tap
+                                        val w = live.first()
+                                        write {
+                                            dao.confirm(owner, value)
+                                            recent = Recent(owner, value.id, w.restEnd, w.session)
+                                            if (auto && page == Page.Live) group
+                                                .filter { it.athlete != owner && it.pausedAt == null }
+                                                .minByOrNull { it.restEnd }?.let { select(it.athlete) }
+                                        }
+                                    }
+                                }, clearUndo = { if (recent?.owner == owner) recent = null },
+                                    onFinish = {
+                                        recent = null
+                                        val partner = group.firstOrNull { it.athlete != owner }
+                                        if (partner != null) { select(partner.athlete); page=Page.Live }
+                                        else page=Page.Home
+                                    }) { navigate(Page.Exercises) }
+                            }
                             Page.History -> History(history, owner, dao, write)
                             Page.Profiles -> Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Heading("Profile")
@@ -212,19 +278,23 @@ internal fun Dashboard(dao: Training, selected: String?, select: (String) -> Uni
                                     }
                                 }
                                 OutlinedButton({ creating = true }, Modifier.fillMaxWidth()) { Text("+ Profil") }
+                                Rename(current, dao, write)
+                                ReminderSwitch(reminders) { reminders=it }
                                 Text("Die Daten liegen nur auf diesem Gerät.", color = muted)
+                                if (archive != null) BackupControls(archive, false)
+                                ExportCsv(history, weights)
                             }
                         }
                     }
                 }
-                if (!wide && showNav) Row(Modifier.fillMaxWidth().background(panel)) { nav() }
+                if (!wide && showNav && !typing) Row(Modifier.fillMaxWidth().background(panel)) { nav() }
             }
         }
     }
 }
 
 internal enum class Page(val label: String) {
-    Home("Heute"), Plan("Planen"), Live("Training"), Exercises("Übungen"), History("Verlauf"), Profiles("Profile")
+    Home("Heute"), Plan("Planen"), Live("Training"), Exercises("Übungen"), Progress("Trends"), History("Verlauf"), Profiles("Profile")
 }
 
 @Composable

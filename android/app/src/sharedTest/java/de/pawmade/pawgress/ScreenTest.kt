@@ -79,6 +79,52 @@ class ScreenTest {
         find("Noch keine abgeschlossenen Trainings.").assertExists()
     }
 
+    @Test fun cardioAndWeight() = scenario {
+        tap("Trends")
+        tap("Gewicht eintragen")
+        find("Körpergewicht (kg)").performTextInput("82,5")
+        tap("Speichern")
+        find("82,5 kg").assertExists()
+        tap("Heute")
+        tap("Rudern")
+        tap("Training starten (1)")
+        find("Distanz in Metern").performTextInput("2000")
+        find("Minuten").performTextInput("8")
+        tap("Etappe speichern")
+        find("2000 m · 08:00").assertExists()
+        tap("Beenden")
+        tap("Training speichern")
+        find("Hallo, Alex").assertExists()
+        tap("Trends")
+        tap("Ausdauer")
+        find("08:00").assertExists()
+    }
+
+    @Test fun pairedSession() = scenario {
+        tap("Profile")
+        tap("+ Profil")
+        find("Name").performTextInput("Kim")
+        tap("Profil anlegen")
+        find("Hallo, Kim").assertExists()
+        tap("Training planen")
+        find("Übung oder Gerät suchen").performTextInput("Plan")
+        tap("Plank")
+        tap("Vorlage speichern")
+        find("Name der Vorlage").performTextInput("Testplan")
+        tap("Speichern")
+        find("Vorlage gespeichert").assertExists()
+        tap("+ Alex · 1")
+        tap("Training starten (1)")
+        tap("Auto-Wechsel")
+        find("Sekunden").performTextInput("30")
+        tap("Satz bestätigen")
+        find("Rückgängig · Kim").assertExists()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("30 s").fetchSemanticsNodes().isEmpty() }
+        tap("Rückgängig · Kim")
+        find("30").assertExists()
+        find("Beenden").assertIsNotEnabled()
+    }
+
     @Test fun routineCanBeChanged() = scenario {
         tap("Ganzkörper")
         find("Training starten (4)").assertIsEnabled()
